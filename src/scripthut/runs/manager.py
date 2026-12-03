@@ -858,16 +858,14 @@ class RunManager:
             request_key=request_key,
         )
 
-        if request_key is not None:
-            # No task is visible to the scheduler until its run is durable.
-            assert self.storage is not None and self.request_journal is not None
+        # Save before publishing the run in memory or starting submission.
+        if self.storage is not None:
             self.storage.save_run(run, durable=True)
+        if request_key is not None:
+            assert self.storage is not None and self.request_journal is not None
             self.request_journal.accepted(request_key)
         self.runs[run_id] = run
         logger.info(f"Created run '{run_id}' with {len(tasks)} tasks")
-
-        # Persist to storage
-        self._persist_run(run)
 
         # Start submitting tasks
         await self.start_submission(run)
