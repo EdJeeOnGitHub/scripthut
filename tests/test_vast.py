@@ -226,7 +226,10 @@ async def test_submit_api_runs_vast_task_over_ssh(tmp_path, backend_factory, mon
             actual_status="running", public_ipaddr="127.0.0.1",
             ports={"22/tcp": [{"HostPort": str(port)}]},
         )
-        # Launch through the runtime worker before allowing a shared poll.
+        # The tiny command can finish before its first queue observation. Allow
+    # immediate accounting in this test instead of waiting the production grace.
+    monkeypatch.setattr("scripthut.runs.manager.SUBMIT_TO_FAIL_GRACE_SECONDS", 0)
+    # Launch through the runtime worker before allowing a shared poll.
         monkeypatch.setattr("scripthut.backends.vast.LAUNCH_RETRY_SECONDS", 0.01)
         backend = runtime.backends["vast-gpu"].backend
         backend._launch_wakeup.set()
