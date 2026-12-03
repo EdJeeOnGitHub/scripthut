@@ -318,6 +318,7 @@ async def init_backend(
 async def init_runtime(
     config: ScriptHutConfig, *, restore_runs: bool = True, controller: bool = True,
     on_phase: Callable[[str], None] | None = None,
+    defer_restore_to_poll: bool = False,
 ) -> Runtime:
     """Initialize backends, storage, and run manager from a loaded config.
 
@@ -435,7 +436,7 @@ async def init_runtime(
     if restore_runs:
         if on_phase:
             on_phase("restoring runs")
-        restored = await run_manager.restore_from_storage()
+        restored = await run_manager.restore_from_storage(defer_to_poll=defer_restore_to_poll)
         if restored:
             logger.info(f"Restored {restored} runs from storage")
 

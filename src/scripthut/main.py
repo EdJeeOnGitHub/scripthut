@@ -375,6 +375,9 @@ async def poll_partition_capacity(names: list[str], interval: int) -> None:
 
 async def _poll_one(bs: BackendState) -> None:
     try:
+        if state.run_manager and bs.enabled and state.run_manager.available(bs.name):
+            bs.poll_operation = "resuming saved runs"
+            await state.run_manager.resume_backend(bs.name)
         await poll_backend(bs, filter_user=_job_filter().query_user(bs.name))
     except Exception:
         logger.exception("Poll failed for %s during %s", bs.name, bs.poll_operation)
@@ -546,7 +549,7 @@ async def _finish_startup(config: ScriptHutConfig) -> None:
         def on_phase(phase: str) -> None:
             state.startup_phase = phase
 
-        runtime = await init_runtime(config, on_phase=on_phase)
+        runtime = await init_runtime(config, on_phase=on_phase, defer_restore_to_poll=True)
         state.backends.update(runtime.backends)
         state.run_storage = runtime.run_storage
         state.run_manager = runtime.run_manager

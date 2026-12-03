@@ -1,6 +1,6 @@
 import os
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -315,3 +315,20 @@ async def test_git_source_identity_is_assigned_before_processing_and_saved(tmp_p
     rm.storage.save_if_dirty(rm.runs)
     stored = next(iter(rm.storage.load_all_runs().values()))
     assert [item.task.project_id for item in stored.items] == ['actual-repo', 'override']
+
+
+@pytest.mark.asyncio
+async def test_reserved_request_resumes_on_its_own_backend_and_retries(tmp_path):
+    rm = manager(tmp_path)
+    reserved = rm.request_journal.reserve("pending", PAYLOAD)
+    await rm.restore_from_storage(defer_to_poll=True)
+    await rm.resume_backend("unrelated")
+    assert rm.get_run(reserved["run_id"]) is None
+    with patch.object(rm, "create_keyed_adhoc_run", side_effect=OSError("temporarily offline")):
+        await rm.resume_backend(PAYLOAD["backend"])
+    assert rm.request_journal.lookup("pending")["phase"] == "reserved"
+    await rm.resume_backend(PAYLOAD["backend"])
+    await rm.resume_backend(PAYLOAD["backend"])
+    assert rm.request_journal.lookup("pending")["phase"] == "accepted"
+    assert rm.get_run(reserved["run_id"]) is not None
+    rm.process_run.assert_awaited_once()
