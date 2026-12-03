@@ -807,3 +807,82 @@ async def test_cancellation_receipt_distinguishes_scheduler_confirmation(setup):
     item.scheduler_state = "CANCELLED"
     manager.update_cancellation(run)
     assert manager.storage.load_all_runs()[run.id].cancellation_state == "confirmed"
+
+
+@pytest.mark.asyncio
+async def test_unkeyed_run_durable_before_dispatch(setup, monkeypatch):
+    manager, existing, ssh, _ = setup
+    task = existing.items[0].task
+    task.project_id = "test"
+    ssh.run_command.return_value = ("/repo", "", 0)
+
+    async def verify_on_disk(run):
+        assert manager.storage.load_all_runs()[run.id].items[0].status == Status.PENDING
+
+    monkeypatch.setattr(manager, "start_submission", verify_on_disk)
+    run = await manager.create_adhoc_run(task, "b", run_name="unkeyed")
+    assert run.id in manager.runs
+
+    def fail_write(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(manager.storage, "save_run", fail_write)
+    with pytest.raises(OSError, match="disk full"):
+        await manager._build_run([task], "unkeyed", "b", 1, None, reserved_run_id="lost")
+    assert "lost" not in manager.runs
+
+
+@pytest.mark.asyncio
+async def test_blocked_peer_does_not_stop_gpu_dispatch(setup, monkeypatch):
+    from scripthut import main
+    from scripthut.runtime import BackendState
+
+    manager, run, ssh, backend = setup
+    run.items.pop()  # A single GPU task for this scenario.
+    manager.runs.clear()
+    ssh.run_command.side_effect = responses(manager, run)
+    release = asyncio.Event()
+    quest_started = asyncio.Event()
+
+    async def quest_queue(**kwargs):
+        quest_started.set()
+        await release.wait()
+        return []
+
+    quest_driver = SimpleNamespace(
+        get_jobs=AsyncMock(side_effect=quest_queue),
+        get_cluster_info=AsyncMock(return_value=None),
+        get_disk_info=AsyncMock(return_value=None),
+    )
+    for method, value in (("get_jobs", []), ("get_cluster_info", None),
+                          ("get_disk_info", None), ("get_job_stats", {})):
+        monkeypatch.setattr(backend, method, AsyncMock(return_value=value))
+    quest = BackendState("quest", "slurm", backend=quest_driver)
+    gpu = BackendState("b", "slurm", backend=backend)
+    state = main.AppState(config=SimpleNamespace(settings=SimpleNamespace(poll_interval=0.02),
+                                                  get_backend=lambda name: None),
+                          backends={"quest": quest, "b": gpu}, run_manager=manager)
+    monkeypatch.setattr(main, "state", state)
+    pending = Run("quest-run", "queued", "quest", datetime.now(UTC),
+                  [RunItem(TaskDefinition(id="wait", name="wait", command="true"))], 1)
+    manager.runs[pending.id] = pending
+    worker = asyncio.create_task(main.poll_jobs())
+    try:
+        async with asyncio.timeout(5):
+            await quest_started.wait()
+            while "quest" not in state.dispatch_alerts:
+                await asyncio.sleep(0.01)
+            assert "reading scheduler queue" in state.dispatch_alerts["quest"]
+            manager.runs[run.id] = run
+            while run.items[0].job_id is None:
+                await asyncio.sleep(0.01)
+            assert run.items[0].job_id == "42"
+            assert backend.get_jobs.await_count >= 3
+            assert quest_driver.get_jobs.await_count == 1
+            assert sum(c.args[0].startswith("sbatch") for c in ssh.run_command.call_args_list) == 1
+            release.set()
+            while "quest" in state.dispatch_alerts:
+                await asyncio.sleep(0.01)
+    finally:
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)

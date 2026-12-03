@@ -219,6 +219,7 @@ def make_api_router(state: AppState) -> APIRouter:
             "config_loaded": state.config is not None,
             "config_error": state.config_error,
             "starting": phase if isinstance(phase, str) else None,
+            "dispatch_alerts": dict(getattr(state, "dispatch_alerts", {})),
             "backends": [
                 {"name": name, "type": bs.backend_type, "connected": bs.status.connected}
                 for name, bs in state.backends.items()

@@ -13,6 +13,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 
 import asyncssh
@@ -70,6 +71,8 @@ class BackendState:
     status: ConnectionStatus = field(
         default_factory=lambda: ConnectionStatus(connected=False, host="")
     )
+    last_dispatch_poll: datetime | None = None
+    poll_operation: str | None = None
     poll_fresh: bool = False
     next_job_poll: float = 0.0
     enabled: bool = True

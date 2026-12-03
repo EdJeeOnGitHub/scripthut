@@ -102,6 +102,7 @@ class AppState:
     # SSE: global poll event for dashboard/runs pages
     _poll_event: asyncio.Event = field(default_factory=asyncio.Event)
     _force_poll_event: asyncio.Event = field(default_factory=asyncio.Event)
+    dispatch_alerts: dict[str, str] = field(default_factory=dict)
     _last_poll_time: float = 0.0  # time.monotonic() of last poll completion
 
     @property
@@ -180,6 +181,7 @@ async def poll_backend(backend_state: BackendState, filter_user: str | None = No
         backend_state.next_job_poll = now + state.config.settings.poll_interval
     backend_state.poll_fresh = False
 
+    backend_state.poll_operation = "checking connection"
     if backend_state.socket_connection is not None:
         if not await check_backend_connection(backend_state):
             return
@@ -220,11 +222,14 @@ async def poll_backend(backend_state: BackendState, filter_user: str | None = No
     observed_at = datetime.now(UTC)
     plan = None
     try:
+        backend_state.poll_operation = "reading scheduler queue"
         jobs = await backend_state.backend.get_jobs(user=filter_user)
         separate_capacity = bool(getattr(config, "partition_capacity_interval", 0))
         cluster_info = None
         if not separate_capacity:
+            backend_state.poll_operation = "reading cluster capacity"
             cluster_info = await backend_state.backend.get_cluster_info(user=backend_state.current_user)
+        backend_state.poll_operation = "reading disk usage"
         disk_info = await backend_state.backend.get_disk_info(backend_state.clone_dir)
         if isinstance(backend_state.backend, SlurmBackend):
             observed_at = backend_state.backend.queue_observed_at or observed_at
@@ -257,10 +262,12 @@ async def poll_backend(backend_state: BackendState, filter_user: str | None = No
             plan = state.run_manager.plan_backend_observation(backend_state.name, queue)
             outcome = AccountingOutcome.NOT_REQUESTED
             if plan.accounting_ids:
+                backend_state.poll_operation = "reading job accounting"
                 job_stats = await backend_state.backend.get_job_stats(
                     list(plan.accounting_ids), user=None,
                 )
                 outcome = AccountingOutcome.SUCCEEDED
+            backend_state.poll_operation = "reconciling and dispatching runs"
             await state.run_manager.apply_backend_observations([
                 BackendObservation(plan, outcome, job_stats),
             ])
@@ -324,6 +331,8 @@ async def poll_backend(backend_state: BackendState, filter_user: str | None = No
                 )
 
         backend_state.poll_fresh = True
+        backend_state.last_dispatch_poll = datetime.now(UTC)
+        state.dispatch_alerts.pop(backend_state.name, None)
 
     except Exception as e:
         duration_ms = int((time.perf_counter() - start_time) * 1000)
@@ -364,74 +373,79 @@ async def poll_partition_capacity(names: list[str], interval: int) -> None:
         await asyncio.sleep(interval)
 
 
-async def poll_jobs() -> None:
-    """Background task to poll all backends periodically."""
-    if state.config is None:
-        return
-
-    interval = state.config.settings.poll_interval
-    logger.info(f"Starting job polling (interval: {interval}s)")
-    poll_count = 0
-
-    while not state._shutdown_event.is_set():
-        job_filter = _job_filter()
-
-        tasks = [
-            poll_backend(backend_state, filter_user=job_filter.query_user(backend_state.name))
-            for backend_state in state.backends.values()
-        ]
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-            total_jobs = sum(len(c.jobs) for c in state.backends.values())
-            logger.info(
-                "Polled %s jobs from %s backends (my_jobs_only=%s)",
-                total_jobs, len(tasks), state.filter_enabled,
-            )
-
-        # Save dirty runs
-        if state.run_manager:
-            state.run_manager.save_dirty()
-
-        # Emit run lifecycle notifications and refresh progress stats from
-        # the freshly-updated run statuses.
-        if state.run_manager:
-            runs = state.run_manager.runs.values()
-            notification_hub.scan(runs)
-            notification_hub.update_stats(runs)
-
-        # Record poll time and notify SSE listeners
-        state._last_poll_time = time.monotonic()
+async def _poll_one(bs: BackendState) -> None:
+    try:
+        await poll_backend(bs, filter_user=_job_filter().query_user(bs.name))
+    except Exception:
+        logger.exception("Poll failed for %s during %s", bs.name, bs.poll_operation)
+    finally:
+        bs.poll_operation = None
         state.notify_poll()
 
-        # Cleanup old runs once per hour
-        poll_count += 1
-        if poll_count >= 60 and state.run_storage:
-            # Flush to the usage ledger *first*: cleanup is about to delete
-            # the very runs the activity graph's history comes from.
-            if state.usage_log:
-                state.usage_log.record(state.run_manager.runs.values() if state.run_manager else [])
-            state.run_storage.cleanup_old_runs()
-            poll_count = 0
 
-        try:
-            # Sleep until next interval, but wake early on shutdown or force-poll
-            done, _ = await asyncio.wait(
-                [
-                    asyncio.ensure_future(state._shutdown_event.wait()),
-                    asyncio.ensure_future(state._force_poll_event.wait()),
-                ],
-                timeout=interval,
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-            if state._shutdown_event.is_set():
-                break
-            # Reset force-poll flag for next cycle
+def _check_dispatch_age(bs: BackendState, started: datetime, interval: float) -> None:
+    last = bs.last_dispatch_poll
+    stale = datetime.now(UTC) - (last or started) >= timedelta(seconds=2 * interval)
+    if not (bs.enabled and stale and state.run_manager and any(
+        run.backend_name == bs.name and any(item.status == RunItemStatus.PENDING for item in run.items)
+        for run in state.run_manager.runs.values()
+    )):
+        state.dispatch_alerts.pop(bs.name, None)
+        return
+    message = (
+        f"Pending work on {bs.name}: last successful dispatch poll "
+        f"{last.isoformat() if last else 'never'}; "
+        f"operation: {bs.poll_operation or bs.status.error or 'waiting for next poll'}"
+    )
+    if state.dispatch_alerts.get(bs.name) != message:
+        logger.warning(message)
+    state.dispatch_alerts[bs.name] = message
+
+
+async def poll_jobs() -> None:
+    """Schedule at most one active poll per backend, independent of slow peers."""
+    if state.config is None:
+        return
+    interval = state.config.settings.poll_interval
+    logger.info("Starting independent backend polling (interval: %ss)", interval)
+    started = datetime.now(UTC)
+    workers: dict[str, asyncio.Task[None]] = {}
+    poll_count = 0
+    try:
+        while not state._shutdown_event.is_set():
             state._force_poll_event.clear()
-            # Cancel any pending futures from the wait set
-            for f in done:
-                f.cancel()
-        except asyncio.CancelledError:
-            break
+            for name, bs in state.backends.items():
+                _check_dispatch_age(bs, started, interval)
+                if name not in workers or workers[name].done():
+                    workers[name] = asyncio.create_task(_poll_one(bs), name=f"poll-{name}")
+
+            try:
+                if state.run_manager:
+                    state.run_manager.save_dirty()
+                    runs = state.run_manager.runs.values()
+                    notification_hub.scan(runs)
+                    notification_hub.update_stats(runs)
+
+                state._last_poll_time = time.monotonic()
+                state.notify_poll()
+                poll_count += 1
+                if poll_count >= 60 and state.run_storage:
+                    if state.usage_log:
+                        state.usage_log.record(state.run_manager.runs.values() if state.run_manager else [])
+                    state.run_storage.cleanup_old_runs()
+                    poll_count = 0
+
+            except Exception:
+                logger.exception("Poll housekeeping failed")
+
+            try:
+                await asyncio.wait_for(state._force_poll_event.wait(), timeout=interval)
+            except TimeoutError:
+                pass
+    finally:
+        for worker in workers.values():
+            worker.cancel()
+        await asyncio.gather(*workers.values(), return_exceptions=True)
 
 
 @asynccontextmanager
@@ -514,6 +528,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 backends=state.backends,
                 run_storage=state.run_storage,
                 run_manager=state.run_manager,
+                usage_log=state.usage_log,
             )
         )
         logger.info("Saved run data on shutdown")
@@ -1480,6 +1495,7 @@ async def health() -> dict[str, Any]:
             "job_count": len(cs.jobs),
             "last_poll": cs.status.last_poll.isoformat() if cs.status.last_poll else None,
             "error": cs.status.error,
+            "dispatch_alert": state.dispatch_alerts.get(name),
         }
         for name, cs in state.backends.items()
     }
