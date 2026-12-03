@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-ProperDocs 1.6.7, mkdocs-material-9.7.7">
+      <meta name="generator" content="mkdocs-ProperDocs 1.6.7, mkdocs-material-9.8.2">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -1129,6 +1129,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#project-attribution" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Project attribution
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#notes-for-coding-agents" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1489,6 +1500,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#project-attribution" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Project attribution
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#notes-for-coding-agents" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1745,11 +1767,37 @@
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>scripthut<span class="w"> </span>workflow<span class="w"> </span>list<span class="w">                       </span><span class="c1"># show all workflows and projects</span>
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>scripthut<span class="w"> </span>workflow<span class="w"> </span>view<span class="w"> </span>&lt;name&gt;<span class="w">                </span><span class="c1"># dry-run preview the tasks</span>
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>scripthut<span class="w"> </span>workflow<span class="w"> </span>view<span class="w"> </span>&lt;name&gt;<span class="w"> </span>--backend<span class="w"> </span>&lt;b&gt;<span class="w">  </span><span class="c1"># preview against a different backend</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>scripthut<span class="w"> </span>workflow<span class="w"> </span>run<span class="w"> </span>&lt;name&gt;<span class="w">                 </span><span class="c1"># submit a run</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>scripthut<span class="w"> </span>workflow<span class="w"> </span>run<span class="w"> </span>&lt;name&gt;<span class="w"> </span>--backend<span class="w"> </span>&lt;b&gt;<span class="w">   </span><span class="c1"># submit, overriding the backend</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>scripthut<span class="w"> </span>workflow<span class="w"> </span>run<span class="w"> </span>&lt;sflow.json&gt;<span class="w"> </span>--project<span class="w"> </span>&lt;name&gt;<span class="w">   </span><span class="c1"># submit from a git project</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>scripthut<span class="w"> </span>workflow<span class="w"> </span>run<span class="w"> </span>train.json<span class="w"> </span>--source<span class="w"> </span>project<span class="w"> </span>--backend<span class="w"> </span>cluster
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>scripthut<span class="w"> </span>workflow<span class="w"> </span>run<span class="w"> </span>train.json<span class="w"> </span>--source<span class="w"> </span>project<span class="w"> </span>--backend<span class="w"> </span>cluster<span class="w"> </span>--branch<span class="w"> </span>experiment
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>scripthut<span class="w"> </span>workflow<span class="w"> </span>run<span class="w"> </span>train.json<span class="w"> </span>--source<span class="w"> </span>project<span class="w"> </span>--backend<span class="w"> </span>cluster<span class="w"> </span>--commit<span class="w"> </span>FULL_40_CHARACTER_SHA
 </code></pre></div>
 <p><code>workflow run</code> prints the new run's ID and a link/path you can pass straight to <code>scripthut run watch &lt;id&gt;</code>.</p>
+<p>For Git sources, <code>--commit</code> selects an exact, lowercase, full 40-character commit
+SHA. Push the commit to the configured repository before submission. Short SHAs,
+ref expressions and combining <code>--branch</code> with <code>--commit</code> are rejected. Without
+<code>--commit</code>, the HTTP API resolves the selected (or configured) branch once, then
+uses that same SHA for workflow discovery, project configuration and execution.
+Fetch failures stop submission; cached workflows are not a fallback.</p>
+<p>On SSH backends such as Slurm, each pinned HTTP workflow run gets a fresh detached
+checkout under <code>&lt;clone_dir&gt;/runs/&lt;full-sha&gt;-&lt;unique-id&gt;</code>. ScriptHut verifies <code>HEAD</code>
+and that tracked files are unchanged after <code>postclone</code>, before scheduling any
+work. Preparation hooks therefore run per submission and must preserve tracked
+source. Prior runs cannot contaminate another run's checkout. Relative task
+working directories resolve inside this checkout; commands and explicitly absolute
+working directories retain their existing meaning. Checkouts, including failed
+preparations, are retained; this feature does not add automatic cleanup.</p>
+<p>The submit response and run details expose <code>commit_hash</code> as the full SHA. An
+explicit SHA has no asserted branch in the run record. Path sources do not accept
+commit selection. This does not upload unpushed commits, provision datasets, or
+lock scientific dependencies outside the repository.</p>
+<p>The CLI sends exact requests to <code>POST /api/v1/sources/{name}/run-commit</code> with query
+parameters <code>workflow</code>, <code>backend</code>, and required <code>commit</code>. This distinct endpoint
+ensures older servers reject the request instead of ignoring an unfamiliar
+parameter and executing the default branch. Upgrade both server and CLI before
+using <code>--commit</code>; do not retry a rejected exact request through the old endpoint.
+Branch submissions continue to use <code>/api/v1/sources/{name}/run</code>. The web UI and
+other internal callers that do not supply a resolved SHA retain their legacy
+checkout behavior.</p>
 <h2 id="run-inspect-and-control-runs"><code>run</code> — inspect and control runs<a class="headerlink" href="#run-inspect-and-control-runs" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>scripthut<span class="w"> </span>run<span class="w"> </span>list<span class="w">                            </span><span class="c1"># 20 most recent runs</span>
 <a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>scripthut<span class="w"> </span>run<span class="w"> </span>list<span class="w"> </span>--limit<span class="w"> </span><span class="m">100</span><span class="w">                </span><span class="c1"># last 100</span>
@@ -1880,6 +1928,27 @@
 <a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="w">  </span>--cpus<span class="w"> </span><span class="m">16</span><span class="w"> </span>--memory<span class="w"> </span>64G
 </code></pre></div>
 <p>Stacks are installed once; ad-hoc tasks reference them via their resolved <code>STACK_DIR</code> in the command or working directory.</p>
+<h3 id="project-attribution">Project attribution<a class="headerlink" href="#project-attribution" title="Permanent link">&para;</a></h3>
+<p><code>task run</code> fills <code>task.project_id</code> from the Git remote repository name in the
+<strong>calling directory</strong>, including subdirectories and worktrees. It prefers <code>origin</code>,
+or the sole remote when there is no origin. Renaming a checkout does not change
+its project. <code>--working-dir</code> is a backend execution path, not attribution evidence.</p>
+<p>An explicit <code>--project NAME</code> or JSON <code>project_id</code> takes precedence. Outside Git,
+<code>SCRIPTHUT_PROJECT</code> supplies a workspace default; otherwise <code>--project</code> is required.
+A checkout without an unambiguous remote requires an explicit label. <code>--dry-run</code>
+shows the resolved label. The local and remote Python clients use the same rules.</p>
+<p>Direct HTTP submissions must include a nonblank string <code>task.project_id</code>; the
+server cannot inspect the caller's repository. Missing or invalid values return
+422 before new work is reserved or submitted. Existing durable request keys retain
+their original payload and retry behavior. Upgrade callers before the controller.</p>
+<p>Git-source workflows use their configured repository URL as the default. Path-source
+workflows use their configured source name. Source stack installations follow the
+same convention; global stack installations belong to <code>scripthut</code>. Explicit task
+labels take precedence. Generated tasks inherit their parent unless explicitly
+labeled. Tasks receive <code>SCRIPTHUT_PROJECT</code> in their runtime environment so nested
+CLI submissions outside a checkout retain the project (normal env overrides apply).</p>
+<p>Historical records and scheduler-discovered jobs may still lack a label. See
+<a href="../project-attribution/">historical attribution</a> for the read-only audit procedure.</p>
 <h3 id="notes-for-coding-agents">Notes for coding agents<a class="headerlink" href="#notes-for-coding-agents" title="Permanent link">&para;</a></h3>
 <ul>
 <li>The CLI is the supported entry point — there's no separate "agent API." The <code>--json</code> flag plus stable exit codes (<code>0</code> submitted, <code>1</code> error) are the contract.</li>
@@ -2032,10 +2101,10 @@
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.tabs", "navigation.sections", "navigation.top", "search.suggest", "search.highlight", "content.code.copy"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.tabs", "navigation.sections", "navigation.top", "search.suggest", "search.highlight", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
     
     
-      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
   </body>

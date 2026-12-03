@@ -2,62 +2,106 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
          <loc>https://tlamadon.github.io/scripthut/dev/</loc>
-         <lastmod>2026-08-17</lastmod>
+         <lastmod>2026-12-03</lastmod>
     </url>
     <url>
          <loc>https://tlamadon.github.io/scripthut/dev/cli/</loc>
-         <lastmod>2026-08-17</lastmod>
+         <lastmod>2026-12-03</lastmod>
     </url>
     <url>
          <loc>https://tlamadon.github.io/scripthut/dev/coding-agents/</loc>
-         <lastmod>2026-08-17</lastmod>
+         <lastmod>2026-12-03</lastmod>
     </url>
     <url>
          <loc>https://tlamadon.github.io/scripthut/dev/from-a-project/</loc>
-         <lastmod>2026-08-17</lastmod>
+         <lastmod>2026-12-03</lastmod>
     </url>
     <url>
          <loc>https://tlamadon.github.io/scripthut/dev/installation/</loc>
-         <lastmod>2026-08-17</lastmod>
+         <lastmod>2026-12-03</lastmod>
+    </url>
+    <url>
+         <loc>https://tlamadon.github.io/scripthut/dev/production-release/</loc>
+         <lastmod>2026-12-03</lastmod>
+    </url>
+    <url>
+         <loc>https://tlamadon.github.io/scripthut/dev/project-attribution/</loc>
+         <lastmod>2026-12-03</lastmod>
+    </url>
+    <url>
+         <loc>https://tlamadon.github.io/scripthut/dev/slurm-polling/</loc>
+         <lastmod>2026-12-03</lastmod>
+    </url>
+    <url>
+         <loc>https://tlamadon.github.io/scripthut/dev/submission-contract/</loc>
+         <lastmod>2026-12-03</lastmod>
+    </url>
+    <url>
+         <loc>https://tlamadon.github.io/scripthut/dev/submission-recovery/</loc>
+         <lastmod>2026-12-03</lastmod>
     </url>
     <url>
          <loc>https://tlamadon.github.io/scripthut/dev/configuration/</loc>
-         <lastmod>2026-08-17</lastmod>
+         <lastmod>2026-12-03</lastmod>
     </url>
     <url>
          <loc>https://tlamadon.github.io/scripthut/dev/configuration/backends/</loc>
-         <lastmod>2026-08-17</lastmod>
+         <lastmod>2026-12-03</lastmod>
     </url>
     <url>
          <loc>https://tlamadon.github.io/scripthut/dev/configuration/environments/</loc>
-         <lastmod>2026-08-17</lastmod>
+         <lastmod>2026-12-03</lastmod>
     </url>
     <url>
          <loc>https://tlamadon.github.io/scripthut/dev/configuration/stacks/</loc>
-         <lastmod>2026-08-17</lastmod>
+         <lastmod>2026-12-03</lastmod>
     </url>
     <url>
          <loc>https://tlamadon.github.io/scripthut/dev/configuration/workflows/</loc>
-         <lastmod>2026-08-17</lastmod>
+         <lastmod>2026-12-03</lastmod>
+    </url>
+    <url>
+         <loc>https://tlamadon.github.io/scripthut/dev/design/artifact-catalog/</loc>
+         <lastmod>2026-12-03</lastmod>
+    </url>
+    <url>
+         <loc>https://tlamadon.github.io/scripthut/dev/design/efficiency-tab-redesign/</loc>
+         <lastmod>2026-12-03</lastmod>
+    </url>
+    <url>
+         <loc>https://tlamadon.github.io/scripthut/dev/design/openssh-socket-design/</loc>
+         <lastmod>2026-12-03</lastmod>
+    </url>
+    <url>
+         <loc>https://tlamadon.github.io/scripthut/dev/design/run-observations/</loc>
+         <lastmod>2026-12-03</lastmod>
+    </url>
+    <url>
+         <loc>https://tlamadon.github.io/scripthut/dev/resource-reports/allocations/</loc>
+         <lastmod>2026-12-03</lastmod>
+    </url>
+    <url>
+         <loc>https://tlamadon.github.io/scripthut/dev/resource-reports/efficiency/</loc>
+         <lastmod>2026-12-03</lastmod>
     </url>
     <url>
          <loc>https://tlamadon.github.io/scripthut/dev/task-json/</loc>
-         <lastmod>2026-08-17</lastmod>
+         <lastmod>2026-12-03</lastmod>
     </url>
     <url>
          <loc>https://tlamadon.github.io/scripthut/dev/task-json/caching/</loc>
-         <lastmod>2026-08-17</lastmod>
+         <lastmod>2026-12-03</lastmod>
     </url>
     <url>
          <loc>https://tlamadon.github.io/scripthut/dev/task-json/environments/</loc>
-         <lastmod>2026-08-17</lastmod>
+         <lastmod>2026-12-03</lastmod>
     </url>
     <url>
          <loc>https://tlamadon.github.io/scripthut/dev/task-json/generators/</loc>
-         <lastmod>2026-08-17</lastmod>
+         <lastmod>2026-12-03</lastmod>
     </url>
     <url>
          <loc>https://tlamadon.github.io/scripthut/dev/task-json/manifests/</loc>
-         <lastmod>2026-08-17</lastmod>
+         <lastmod>2026-12-03</lastmod>
     </url>
 </urlset>
