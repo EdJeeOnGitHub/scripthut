@@ -167,14 +167,16 @@ class SubmissionManager:
                 "Submission destination or user changed; restore its original configuration"
             )
         matches = await self._find_attempt_with_backoff(backend, attempt)
+        self._accept_match(run, item, matches, job_id)
+
+    def _accept_match(self, run: Run, item: RunItem, matches: set[str], job_id: str | None = None) -> None:
+        attempt = item.submission_attempts[-1]
         if len(matches) != 1:
             raise SubmissionConflict(
                 f"Found {len(matches)} matching jobs; submission remains unknown"
             )
         found = next(iter(matches))
-        if (job_id is not None and found != job_id) or (
-            attempt.job_id is not None and found != attempt.job_id
-        ):
+        if any(recorded is not None and recorded != found for recorded in (job_id, item.job_id, attempt.job_id)):
             raise SubmissionConflict("Job ID contradicts submission evidence")
         item.job_id = attempt.job_id = found
         item.status = RunItemStatus.SUBMITTED
@@ -303,10 +305,44 @@ class SubmissionManager:
             await self.manager.process_run(run)
         return item.to_dict()
 
-    async def reconcile(self, run: Run) -> None:
-        for item in run.items:
-            if item.submission_unresolved and item.submission_attempts:
+    async def reconcile_backend(self, name: str, runs: list[Run]) -> None:
+        """One observation per unknown attempt. An empty result stays held for the next poll."""
+        backend = self.manager.get_job_backend(name)
+        client = self.manager.get_ssh_client(name)
+        if not isinstance(backend, SlurmBackend) or client is None:
+            return
+        pending = []
+        for run in runs:
+            for item in run.items:
+                if item.status != RunItemStatus.SUBMISSION_UNKNOWN or not item.submission_attempts:
+                    continue
+                attempt = item.submission_attempts[-1]
+                if attempt.destination == self.destination(run) and attempt.user == client.user:
+                    pending.append((run, item, attempt))
+        if not pending:
+            return
+        try:
+            matches = await backend.find_attempts([attempt for _, _, attempt in pending])
+            query_error = None
+        except Exception as exc:
+            matches = {}
+            query_error = str(exc)
+        for run, item, attempt in pending:
+            async with self.lock(run):
+                # An operator or another worker may have resolved the attempt
+                # while the scheduler was answering. Never apply obsolete evidence.
+                if (self.manager.runs.get(run.id) is not run or item.status != RunItemStatus.SUBMISSION_UNKNOWN
+                        or not item.submission_attempts or item.submission_attempts[-1] is not attempt):
+                    continue
                 try:
-                    await self.resolve(run, item, attempt_id=item.submission_attempts[-1].id)
-                except Exception:
-                    pass  # Query failures preserve unknown; other runs may progress.
+                    if query_error is not None:
+                        raise SubmissionConflict(query_error)
+                    self._accept_match(run, item, matches[attempt.id])
+                except SubmissionConflict as exc:
+                    detail = str(exc)
+                    if attempt.detail != detail or item.error != detail:
+                        item.error = attempt.detail = detail
+                        self.save(run)
+
+    async def reconcile(self, run: Run) -> None:
+        await self.reconcile_backend(run.backend_name, [run])

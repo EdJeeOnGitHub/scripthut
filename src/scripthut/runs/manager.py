@@ -147,6 +147,8 @@ class RunManager:
     ) -> None:
         """Initialize with config, SSH backends, and optional persistent storage."""
         self.queued_backends: set[str] = set()
+        self._restore_runs: dict[str, list[Run]] = {}
+        self._restore_requests: dict[str, list[tuple[str, dict[str, Any]]]] = {}
         self._action_workers: dict[tuple[str, str], asyncio.Task] = {}
         self.submissions = SubmissionManager(self)
         self.available: Callable[[str], bool] = lambda name: (
@@ -2411,11 +2413,11 @@ class RunManager:
                     continue
                 if observation.accounting_outcome == AccountingOutcome.SUCCEEDED:
                     await self._apply_accounting(observation)
-                for run in list(self.runs.values()):
-                    if (run.backend_name != backend_name
-                            or run.status in (RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED)):
-                        continue
-                    await self.submissions.reconcile(run)
+                active = [run for run in self.runs.values()
+                          if run.backend_name == backend_name
+                          and run.status not in (RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED)]
+                await self.submissions.reconcile_backend(backend_name, active)
+                for run in active:
                     await self._apply_queue(run, plan)
                 for run in list(self.runs.values()):
                     if run.backend_name == backend_name:
@@ -2889,7 +2891,7 @@ class RunManager:
             if r.status in (RunStatus.PENDING, RunStatus.RUNNING)
         ]
 
-    async def restore_from_storage(self) -> int:
+    async def restore_from_storage(self, *, defer_to_poll: bool = False) -> int:
         """Restore runs from folder storage on startup."""
         if self.storage is None:
             return 0
@@ -2907,13 +2909,32 @@ class RunManager:
             for record in self.request_journal.records():
                 restored = self.runs.get(record['run_id'])
                 if restored is not None:
-                    restored.request_key = record['key']
-                    self.storage.save_run(restored, durable=True)
-                    self.request_journal.accepted(record['key'])
-        for run in list(self.runs.values()):
-            if self.available(run.backend_name):
-                await self.submissions.reconcile(run)
-        for run in list(self.runs.values()):
+                    if restored.request_key != record['key']:
+                        restored.request_key = record['key']
+                        self.storage.save_run(restored, durable=True)
+                    if record['phase'] != "accepted":
+                        self.request_journal.accepted(record['key'])
+        for run in self.runs.values():
+            if run.status in (RunStatus.PENDING, RunStatus.RUNNING) or run.cancellation_state == "requested":
+                self._restore_runs.setdefault(run.backend_name, []).append(run)
+        if self.request_journal is not None:
+            for record in self.request_journal.pending():
+                payload = json.loads(record["payload"])
+                self._restore_requests.setdefault(payload["backend"], []).append((record["key"], payload))
+
+        if not defer_to_poll:
+            for name in self._restore_runs.keys() | self._restore_requests.keys():
+                await self.resume_backend(name, reconcile=True)
+        return len(self.runs)
+
+    async def resume_backend(self, name: str, *, reconcile: bool = False) -> None:
+        """Resume only this backend after all durable runs have been loaded."""
+        runs = self._restore_runs.pop(name, [])
+        if reconcile and self.available(name):
+            await self.submissions.reconcile_backend(name, runs)
+        for run in runs:
+            if self.runs.get(run.id) is not run:
+                continue
             if run.cancellation_state == "requested":
                 self.schedule_action(run, "cancel")
                 continue
@@ -2924,14 +2945,12 @@ class RunManager:
             except Exception as exc:
                 logger.error(f"Failed to process run '{run.id}' during restore: {exc}")
 
-        if self.request_journal is not None:
-            for record in self.request_journal.pending():
-                try:
-                    await self.create_keyed_adhoc_run(record['key'], json.loads(record['payload']))
-                except Exception as exc:
-                    logger.warning("Deferred request recovery %s: %s", record['key'], exc)
-        logger.info(f"Restored {len(self.runs)} runs from storage")
-        return len(self.runs)
+        for key, payload in self._restore_requests.pop(name, []):
+            try:
+                await self.create_keyed_adhoc_run(key, payload)
+            except Exception as exc:
+                self._restore_requests.setdefault(name, []).append((key, payload))
+                logger.warning("Deferred request recovery %s: %s", key, exc)
 
     def save_dirty(self) -> None:
         """Save all dirty runs to disk."""

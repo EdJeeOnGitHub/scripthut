@@ -1172,17 +1172,30 @@ class SlurmBackend(JobBackend):
         return SubmitResult(job_id=match.group(1), submit_output=output)
 
     async def find_attempt(self, attempt: SubmissionAttempt) -> set[str]:
-        """Return matching allocations only when both local-cluster queries succeed."""
-        user = shlex.quote(attempt.user)
-        name = shlex.quote(attempt.scheduler_name)
-        since = (attempt.created_at - timedelta(minutes=5)).astimezone(UTC)
+        return (await self.find_attempts([attempt]))[attempt.id]
+
+    async def find_attempts(self, attempts: list[SubmissionAttempt]) -> dict[str, set[str]]:
+        """Match exact names and owners using bounded local queue/accounting queries."""
+        found: dict[str, set[str]] = {}
+        # Bound the number of names in each command and its accounting window.
+        ordered = sorted(attempts, key=lambda attempt: attempt.created_at)
+        for start in range(0, len(ordered), 64):
+            chunk = ordered[start:start + 64]
+            matches = await self._query_attempts(chunk)
+            found.update((a.id, matches[a.user, a.scheduler_name]) for a in chunk)
+        return found
+
+    async def _query_attempts(self, chunk: list[SubmissionAttempt]) -> dict[tuple[str, str], set[str]]:
+        matches: dict[tuple[str, str], set[str]] = {(a.user, a.scheduler_name): set() for a in chunk}
+        users = shlex.quote(",".join(sorted({a.user for a in chunk})))
+        names = shlex.quote(",".join(a.scheduler_name for a in chunk))
+        since = (chunk[0].created_at - timedelta(minutes=5)).astimezone(UTC)
         commands = [
-            f"squeue --local --noheader --format='%i|%j|%u' --user={user} --name={name}",
+            f"squeue --local --noheader --format='%i|%j|%u' --user={users} --name={names}",
             "TZ=UTC sacct --local --allocations --duplicates --noheader --parsable2"
-            f" --format=JobIDRaw,JobName%128,User%128 --user={user} --name={name}"
+            f" --format=JobIDRaw,JobName%128,User%128 --user={users} --name={names}"
             f" --starttime={since.strftime('%Y-%m-%dT%H:%M:%S')}",
         ]
-        matches: set[str] = set()
         for command in commands:
             stdout, stderr, code = await self._run_scheduler_command(command)
             if code:
@@ -1194,8 +1207,8 @@ class SlurmBackend(JobBackend):
                 if len(parts) < 3 or not re.fullmatch(r"\d+", parts[0].strip()):
                     raise TransportError("Malformed submission reconciliation response")
                 job_id, job_name, owner = (p.strip() for p in parts[:3])
-                if job_name == attempt.scheduler_name and owner == attempt.user:
-                    matches.add(job_id)
+                if (owner, job_name) in matches:
+                    matches[owner, job_name].add(job_id)
         return matches
 
     async def cancel_job(self, job_id: str) -> None:

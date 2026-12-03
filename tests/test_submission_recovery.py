@@ -886,3 +886,92 @@ async def test_blocked_peer_does_not_stop_gpu_dispatch(setup, monkeypatch):
     finally:
         worker.cancel()
         await asyncio.gather(worker, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_restart_dispatches_once_while_other_backend_recovers(setup, monkeypatch):
+    from scripthut import main
+    from scripthut.runtime import BackendState
+    from scripthut.submission import SubmissionAttempt
+
+    manager, gpu_run, gpu_ssh, gpu = setup
+    gpu_run.items.pop()
+    manager.storage.save_run(gpu_run, durable=True)
+    kellogg_ssh = SimpleNamespace(host="login", port=22, user="alice", is_connected=True)
+    kellogg = SlurmBackend(kellogg_ssh)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    async def lookup(cmd, **kwargs):
+        calls.append(cmd)
+        assert "--name=held" in cmd
+        if cmd.startswith("squeue"):
+            entered.set()
+            await release.wait()
+        return "", "", 0
+
+    kellogg_ssh.run_command = lookup
+    held = Run("uncertain", "old", "kellogg", datetime.now(UTC), [
+        RunItem(TaskDefinition(id="fit", name="fit", command="true"),
+                status=Status.SUBMITTING,
+                submission_attempts=[SubmissionAttempt("attempt", datetime.now(UTC),
+                                     "held", "kellogg:login:22", "alice")])
+    ], 1)
+    manager.storage.save_run(held, durable=True)
+    manager.runs.clear()
+    manager.backends["kellogg"] = kellogg_ssh
+    manager.job_backends["kellogg"] = kellogg
+    for backend in [gpu, kellogg]:
+        for method, value in (("get_jobs", []), ("get_cluster_info", None),
+                              ("get_disk_info", None), ("get_job_stats", {})):
+            monkeypatch.setattr(backend, method, AsyncMock(return_value=value))
+    state = main.AppState(run_manager=manager, backends={
+        "kellogg": BackendState("kellogg", "slurm", backend=kellogg),
+        "b": BackendState("b", "slurm", backend=gpu),
+    })
+    monkeypatch.setattr(main, "state", state)
+
+    assert await manager.restore_from_storage(defer_to_poll=True) == 2
+    gpu_ssh.run_command.side_effect = responses(manager, manager.runs[gpu_run.id])
+    assert calls == [] and gpu_ssh.run_command.await_count == 0
+    assert manager.runs["uncertain"].running_count == 1
+    blocked = asyncio.create_task(main._poll_one(state.backends["kellogg"]))
+    try:
+        async with asyncio.timeout(3):
+            await entered.wait()
+            await main._poll_one(state.backends["b"])
+            await main._poll_one(state.backends["b"])
+            assert manager.runs[gpu_run.id].items[0].job_id == "42"
+            assert sum(c.args[0].startswith("sbatch") for c in gpu_ssh.run_command.call_args_list) == 1
+            assert not blocked.done()
+    finally:
+        release.set()
+        await blocked
+    assert len(calls) == 2
+    assert manager.runs[held.id].items[0].status == Status.SUBMISSION_UNKNOWN
+
+
+@pytest.mark.asyncio
+async def test_batched_evidence_keeps_uncertain_attempts_held(setup):
+    from scripthut.submission import SubmissionAttempt
+
+    manager, run, ssh, _ = setup
+    now = datetime.now(UTC)
+    run.items = [
+        RunItem(TaskDefinition(id=name, name=name, command="true"), status=Status.SUBMISSION_UNKNOWN,
+                submission_attempts=[SubmissionAttempt(name, now, name, "b:cluster:22", "alice")])
+        for name in ("unique", "ambiguous", "missing", "contradiction")
+    ]
+    run.items[-1].submission_attempts[-1].job_id = "50"
+    ssh.run_command.side_effect = [
+        ("10|unique|alice\n20|ambiguous|alice\n33|missing|other\n", "", 0),
+        ("10|unique|alice\n21|ambiguous|alice\n99|contradiction|alice\n", "", 0),
+    ]
+    await manager.submissions.reconcile_backend("b", [run])
+    commands = [c.args[0] for c in ssh.run_command.call_args_list]
+    assert len(commands) == 2
+    assert commands[0].startswith("squeue") and commands[1].startswith("TZ=UTC sacct")
+    assert all("--name=unique,ambiguous,missing,contradiction" in c for c in commands)
+    assert [i.status for i in run.items] == [Status.SUBMITTED] + [Status.SUBMISSION_UNKNOWN] * 3
+    assert disk_item(manager).job_id == "10"
