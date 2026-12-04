@@ -20,10 +20,11 @@ backends:
 Backend aliases with the same SSH host (case insensitive), port, and user share
 one budget within the controller runtime. The largest configured interval and
 cache lifetime apply to all those aliases. Identical successful job-list queries
-reuse a snapshot; account-specific queries retain their own results. Every Slurm
-backend command, including accounting, submission and cancellation, waits its
-turn. Failures consume a slot too. Submissions and cancellations are never cached
-or automatically retried, and invalidate cached queue results before execution.
+reuse a snapshot; account-specific queries retain their own results. Queue, accounting, capacity and cancellation commands share the interval.
+Submissions go directly to the scheduler and invalidate queue snapshots. On
+rate-limited backends, a successful sbatch receipt containing a job ID releases
+the submission lock. Regular polls track that ID, and ambiguous receipts still
+go through submission recovery. Failed polls consume a slot.
 Remote command timeouts start after admission, rather than expiring while waiting
 for the budget. A force refresh cannot bypass the budget or snapshot lifetime.
 

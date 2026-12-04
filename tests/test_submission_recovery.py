@@ -975,3 +975,30 @@ async def test_batched_evidence_keeps_uncertain_attempts_held(setup):
     assert all("--name=unique,ambiguous,missing,contradiction" in c for c in commands)
     assert [i.status for i in run.items] == [Status.SUBMITTED] + [Status.SUBMISSION_UNKNOWN] * 3
     assert disk_item(manager).job_id == "10"
+
+
+async def test_budgeted_backend_submits_while_poll_is_in_progress(setup):
+    manager, run, ssh, backend = setup
+    backend._command_gate.min_interval = 60
+    polling = asyncio.Event()
+    finish = asyncio.Event()
+    respond = responses(manager, run)
+
+    async def command(cmd, **kwargs):
+        if cmd.startswith("TZ=UTC squeue"):
+            polling.set()
+            await finish.wait()
+            return "", "", 0
+        return await respond(cmd, **kwargs)
+
+    ssh.run_command.side_effect = command
+    poll = asyncio.create_task(backend.get_jobs("alice"))
+    try:
+        await asyncio.wait_for(polling.wait(), 2)
+        assert await asyncio.wait_for(manager.submit_task(run, run.items[0]), 2)
+        assert disk_item(manager).status == Status.SUBMITTED
+        assert disk_item(manager).job_id == "42"
+        assert not any("--local" in call.args[0] for call in ssh.run_command.await_args_list)
+    finally:
+        finish.set()
+        await poll
