@@ -21,6 +21,7 @@ class SlurmCommandGate:
     def __init__(self, min_interval: float = 0, query_cache_seconds: float = 0) -> None:
         self.min_interval = min_interval
         self.query_cache_seconds = query_cache_seconds
+        self._submission_epoch = 0
         self._lock = asyncio.Lock()
         self._mutations_waiting = 0
         self._mutations_idle = asyncio.Event()
@@ -31,6 +32,20 @@ class SlurmCommandGate:
     def observed_at(self, command: str) -> datetime | None:
         entry = self._cache.get(command)
         return entry[2] if entry else None
+
+    async def submit(
+        self, client: ExecutionClient, command: str, timeout: int, script: str | None,
+    ) -> tuple[str, str, int]:
+        """Submit immediately. Invalidate snapshots overlapping the remote write."""
+        self._submission_epoch += 1
+        self._cache.clear()
+        try:
+            if script is None:
+                return await client.run_command(command, timeout=timeout)
+            return await client.run_command(command, timeout=timeout, input=script)
+        finally:
+            self._submission_epoch += 1
+            self._cache.clear()
 
     async def run(
         self, client: ExecutionClient, command: str, timeout: int = 30,
@@ -72,12 +87,13 @@ class SlurmCommandGate:
                     if mutation:
                         self._cache.clear()
                     self._last_start = time.monotonic()
+                    epoch = self._submission_epoch
                     observed = datetime.now(UTC)
                     if input is None:
                         result = await client.run_command(command, timeout=timeout)
                     else:
                         result = await client.run_command(command, timeout=timeout, input=input)
-                    if cache_queue and result[2] == 0 and self.query_cache_seconds:
+                    if cache_queue and result[2] == 0 and self.query_cache_seconds and epoch == self._submission_epoch:
                         self._cache[command] = (self._last_start, result, observed)
                     return result
         finally:

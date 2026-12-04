@@ -341,13 +341,19 @@ class SlurmBackend(JobBackend):
         self._partition_map = partition_map or {}
         self._default_partition = default_partition
 
+    @property
+    def polling_is_rate_limited(self) -> bool:
+        return self._command_gate.min_interval > 0
+
     async def _run_scheduler_command(
         self, command: str, timeout: int = 30, *, input: str | None = None,
         cache_queue: bool = False,
     ) -> tuple[str, str, int]:
+        if command.startswith("sbatch "):
+            return await self._command_gate.submit(self._ssh, command, timeout, input)
         return await self._command_gate.run(
             self._ssh, command, timeout=timeout, input=input, cache_queue=cache_queue,
-            mutation=command.startswith(("sbatch ", "scancel ")),
+            mutation=command.startswith("scancel "),
         )
 
     def _resolve_partition(self, task_partition: str) -> str:

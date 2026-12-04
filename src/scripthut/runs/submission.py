@@ -87,8 +87,17 @@ class SubmissionManager:
             self.save(run)
 
         try:
-            await backend.submit_attempt(script, attempt, accepted)
-            await self.check(run, item, backend)
+            result = await backend.submit_attempt(script, attempt, accepted)
+            if backend.polling_is_rate_limited and result.job_id == attempt.job_id and attempt.job_id:
+                # The normal batched poll will observe this allocation. Waiting for
+                # per-job accounting here holds the submission lock for every run.
+                item.status = RunItemStatus.SUBMITTED
+                item.error = None
+                attempt.resolution = "accepted"
+                attempt.detail = "Scheduler acknowledged submission"
+                self.save(run)
+            else:
+                await self.check(run, item, backend)
             return True if not item.submission_unresolved else None
         except ExecutionNotStartedError as exc:
             # A later verification command may fail to start after sbatch succeeded.

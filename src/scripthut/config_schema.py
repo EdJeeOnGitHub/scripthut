@@ -198,7 +198,7 @@ class SlurmBackendConfig(BaseModel):
     ssh: SSHConfig = Field(description="SSH connection settings")
     scheduler_min_interval: int = Field(
         default=0, ge=0,
-        description="Minimum seconds between Slurm commands, shared by SSH host/port/user",
+        description="Minimum seconds between non-submission Slurm commands, shared by SSH host/port/user",
     )
     scheduler_query_cache_seconds: int = Field(
         default=0, ge=0,
